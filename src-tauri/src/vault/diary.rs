@@ -188,13 +188,21 @@ pub(crate) fn edit(file: &str, month: &str, id: Option<&str>, date: Option<&str>
             return Err(format!("{date} 不属于 {month} 这个月"));
         }
         let section = if body.is_empty() { format!("## {label}") } else { format!("## {label}\n\n{body}") };
-        // New days go to the end; a trailing gap (e.g. a final `---`) stays at the very end.
-        let (next, start) = match blocks.last() {
-            None => (format!("{section}\n"), 0),
-            Some(last) => {
-                let start = last.end + SEPARATOR.len();
-                (format!("{}{SEPARATOR}{section}{}", &file[..last.end], &file[last.end..]), start)
+        // A new day goes where its date belongs (a day written back stays in order); after the last
+        // day a trailing gap (e.g. a final `---`) stays at the very end.
+        let before = blocks.iter().find(|block| block.date.as_deref().is_some_and(|existing| existing > date));
+        let (next, start) = match before {
+            Some(block) => {
+                let start = block.start;
+                (format!("{}{section}{SEPARATOR}{}", &file[..start], &file[start..]), start)
             }
+            None => match blocks.last() {
+                None => (format!("{section}\n"), 0),
+                Some(last) => {
+                    let start = last.end + SEPARATOR.len();
+                    (format!("{}{SEPARATOR}{section}{}", &file[..last.end], &file[last.end..]), start)
+                }
+            },
         };
         let id = id_at(&next, start);
         return Ok(Edit::Saved(next, id));
@@ -487,6 +495,14 @@ mod tests {
         assert_eq!(next, "## 261101周日\n\n- \n");
         assert!(edit("", "2611", None, Some("261201"), None, Change::Body("x"), false).is_err());
         assert!(edit("", "2611", None, Some("261131"), None, Change::Body("x"), false).is_err());
+    }
+
+    #[test]
+    fn a_day_written_back_goes_between_its_neighbours() {
+        let file = "## 261101周日\n\n- a\n\n---\n\n## 261105周四\n\n- b";
+        let (next, id) = saved(edit(file, "2611", None, Some("261103"), None, Change::Body("- 补"), false).unwrap());
+        assert_eq!(next, "## 261101周日\n\n- a\n\n---\n\n## 261103周二\n\n- 补\n\n---\n\n## 261105周四\n\n- b");
+        assert_eq!(id.as_deref(), Some("261103"));
     }
 
     #[test]

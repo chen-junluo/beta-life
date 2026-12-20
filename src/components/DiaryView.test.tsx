@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { dayLabel } from "../diaryLogic";
 import { DiaryView } from "./DiaryView";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -30,11 +31,15 @@ describe("DiaryView", () => {
     mocked.mockReset();
     onHistory.mockReset();
     mocked.mockImplementation(async (command: string, args?: unknown) => {
-      const request = (args as { request?: { month: string; body: string; id: string | null } })?.request;
+      const request = (args as { request?: { month: string; body: string; id: string | null; date?: string } })?.request;
       switch (command) {
         case "list_diary_months": return ["2610", "2611"];
         case "load_diary_month": return { month: (args as { month: string }).month, days: (args as { month: string }).month === "2610" ? OCT : NOV };
-        case "save_diary_day": return { status: "saved", id: request!.id ?? "261111", month: { month: "2611", days: [...NOV, { id: "261111", date: "261111", title: "261111周三", body: request!.body }] } };
+        case "save_diary_day": {
+          const id = request!.id ?? request!.date!;
+          const days = [...NOV.filter((day) => day.id !== id), { id, date: id.slice(0, 6), title: dayLabel(id), body: request!.body }].sort((a, b) => a.id.localeCompare(b.id));
+          return { status: "saved", id, month: { month: "2611", days } };
+        }
         default: return null;
       }
     });
@@ -107,5 +112,41 @@ describe("DiaryView", () => {
     await flush();
     expect(host.querySelector(".diary-month strong")?.textContent).toBe("2026 年 10 月");
     expect(host.querySelector("textarea")!.value).toBe("- 万圣节");
+  });
+
+  const backfill = async (iso: string) => {
+    const opener = [...host.querySelectorAll("button")].find((node) => node.textContent?.includes("补写某天"))!;
+    act(() => opener.click());
+    const field = host.querySelector(".diary-backfill input") as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, iso);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => (host.querySelector(".diary-backfill .secondary-button") as HTMLButtonElement).click());
+    await flush();
+  };
+
+  it("opens a past day from the template and writes it under its own date", async () => {
+    act(() => root.render(<DiaryView template="- " revision={0} onHistory={onHistory} />));
+    await flush();
+    await backfill("2026-11-05");
+    // The day shows in the list at once, before the first keystroke writes it into the file.
+    expect([...host.querySelectorAll(".diary-day-title")].map((node) => node.textContent)).toEqual(["261105周四", "261110周二", "写今天 · 261111周三"]);
+    expect(host.querySelector(".diary-page-head h3")?.textContent).toBe("261105周四");
+    expect(host.querySelector("textarea")!.value).toBe("- ");
+    type("- 补上的日记");
+    await flush();
+    expect(mocked).toHaveBeenCalledWith("save_diary_day", { request: { month: "2611", id: null, date: "261105", base: null, body: "- 补上的日记", force: false } });
+    // The day was written into its date's place in the month, not at the end.
+    expect([...host.querySelectorAll(".diary-day-title")].map((node) => node.textContent)).toEqual(["261105周四", "261110周二", "写今天 · 261111周三"]);
+  });
+
+  it("opens a past day in another month", async () => {
+    act(() => root.render(<DiaryView template="- " revision={0} onHistory={onHistory} />));
+    await flush();
+    await backfill("2026-10-20");
+    expect(host.querySelector(".diary-month strong")?.textContent).toBe("2026 年 10 月");
+    expect(host.querySelector(".diary-page-head h3")?.textContent).toBe("261020周二");
+    expect(host.querySelector("textarea")!.value).toBe("- ");
   });
 });

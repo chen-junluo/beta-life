@@ -28,6 +28,14 @@ export function dayLabel(code: string): string {
   return date ? `${code}${WEEKDAYS[date.getDay()]}` : code;
 }
 
+/** `2026-12-17` → `261217`; null unless it is a real date. */
+export function isoToCode(iso: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return null;
+  const code = dayCode(new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return code === `${match[1].slice(2)}${match[2]}${match[3]}` ? code : null;
+}
+
 /** `2611` → `2026 年 11 月`. */
 export function monthTitle(month: string): string {
   return `20${month.slice(0, 2)} 年 ${Number(month.slice(2, 4))} 月`;

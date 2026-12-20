@@ -1,6 +1,6 @@
-import { ChevronLeft, ChevronRight, NotebookPen, Plus, Trash2 } from "lucide-react";
+import { CalendarPlus, ChevronLeft, ChevronRight, NotebookPen, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { bodyProblem, dayCode, dayLabel, dayPreview, dayTitle, monthCode, monthList, monthTitle, newDayBody } from "../diaryLogic";
+import { bodyProblem, dayCode, dayLabel, dayPreview, dayTitle, isoToCode, monthCode, monthList, monthTitle, newDayBody } from "../diaryLogic";
 import { listDiaryMonths, loadDiaryMonth, saveDiaryDay, type DiarySnapshot } from "../diaryStorage";
 import type { DiaryDay } from "../types";
 import { MarkdownEditor } from "./MarkdownEditor";
@@ -43,6 +43,11 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ current: string | null } | null>(null);
   const [deleteArmed, setDeleteArmed] = useState(false);
+  /** 补写过去的一天: the date field is open, and the `YYYY-MM-DD` picked in it. */
+  const [backfillOpen, setBackfillOpen] = useState(false);
+  const [backfillDate, setBackfillDate] = useState("");
+  /** `YYMMDD` the NEW page writes: today, or a past day picked for 补写. */
+  const [newCode, setNewCode] = useState(today);
 
   // Refs mirror the state for saves that finish after the user moved on.
   const monthRef = useRef(month);
@@ -57,15 +62,16 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
   const onHistoryRef = useRef(onHistory);
   onHistoryRef.current = onHistory;
 
-  const dirty = () => selectedRef.current !== null && settled(draftRef.current) !== settled(baseRef.current ?? newDayBody(template, today));
+  const dirty = () => selectedRef.current !== null && settled(draftRef.current) !== settled(baseRef.current ?? newDayBody(template, dateRef.current ?? today));
 
-  function open(id: string | null, list: DiaryDay[]) {
+  function open(id: string | null, list: DiaryDay[], newDate = today) {
     const day = list.find((item) => item.id === id);
     selectedRef.current = id;
     baseRef.current = day?.body ?? null;
-    dateRef.current = id === NEW ? today : day?.date ?? null;
-    draftRef.current = day?.body ?? (id === NEW ? newDayBody(template, today) : "");
+    dateRef.current = id === NEW ? newDate : day?.date ?? null;
+    draftRef.current = day?.body ?? (id === NEW ? newDayBody(template, newDate) : "");
     setSelected(id);
+    setNewCode(newDate);
     setDraft(draftRef.current);
     setEditorKey((key) => key + 1);
     setProblem(null);
@@ -137,7 +143,7 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
       setDays(data.days);
       const id = selectedRef.current;
       if (keepSelection && id !== null && dirty()) return; // the next save reports a conflict if the day changed
-      const stillThere = keepSelection && id !== null && (id === NEW ? !data.days.some((day) => day.id === today) : data.days.some((day) => day.id === id));
+      const stillThere = keepSelection && id !== null && (id === NEW ? !data.days.some((day) => day.id === dateRef.current) : data.days.some((day) => day.id === id));
       if (stillThere) {
         const day = data.days.find((item) => item.id === id);
         if (day && day.body !== baseRef.current) {
@@ -170,6 +176,32 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
     setDays(null);
     selectedRef.current = null;
     void load(target, false);
+  }
+
+  /** 补写过去的一天: opens that day (or its empty page) in its month, creating it on the first edit. */
+  async function startBackfill() {
+    const code = isoToCode(backfillDate);
+    if (!code || backfillDate > maxBackfill) return;
+    setBackfillOpen(false);
+    setBackfillDate("");
+    await save();
+    const target = code.slice(0, 4);
+    if (target === monthRef.current) {
+      open(days?.some((day) => day.id === code) ? code : NEW, days ?? [], code);
+      return;
+    }
+    try {
+      const [list, data] = await Promise.all([listDiaryMonths(), loadDiaryMonth(target)]);
+      setFiles(list);
+      setLoadError(null);
+      monthRef.current = target;
+      setMonth(target);
+      setDays(data.days);
+      open(data.days.some((day) => day.id === code) ? code : NEW, data.days, code);
+    } catch (error) {
+      setLoadError(errorMessage(error));
+      setDays([]);
+    }
   }
 
   async function pick(id: string) {
@@ -233,11 +265,17 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
     setSaveState("saved");
   }
 
-  const months = monthList(files, currentMonth);
+  const months = monthList(month === currentMonth ? files : [...files, month], currentMonth);
   const monthIndex = months.indexOf(month);
   const showNew = month === currentMonth && days !== null && !days.some((day) => day.id === today);
   const selectedDay = days?.find((day) => day.id === selected);
-  const title = selected === NEW ? dayLabel(today) : selectedDay ? dayTitle(selectedDay) : "";
+  const title = selected === NEW ? dayLabel(newCode) : selectedDay ? dayTitle(selectedDay) : "";
+  /** A past day picked for 补写 that is not in the file yet: shown at once, written on the first edit. */
+  const ghost = selected === NEW && newCode !== today && days !== null && !days.some((day) => day.id === newCode) ? newCode : null;
+  const rows = days === null || ghost === null ? days : [...days.filter((day) => (day.date ?? "") <= ghost), { id: ghost, date: ghost, title: dayLabel(ghost), body: "" }, ...days.filter((day) => (day.date ?? "") > ghost)];
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const maxBackfill = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
   const stateLabel = { saved: "已保存", saving: "保存中", error: "保存失败", dirty: "未保存" }[saveState];
 
   return (
@@ -251,7 +289,12 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
           </div>
           {month !== currentMonth && <button type="button" className="text-button diary-back-today" onClick={() => void goToMonth(currentMonth)}>回到本月</button>}
           <div className="diary-days">
-            {days?.map((day) => (
+            {rows?.map((day) => day.id === ghost ? (
+              <div key={day.id} className="diary-day is-pending active" aria-current="true" title={dayTitle(day)}>
+                <span className="diary-day-title"><span>{dayTitle(day)}</span></span>
+                <span className="diary-day-preview">（还没写内容）</span>
+              </div>
+            ) : (
               <button type="button" key={day.id} className={`diary-day ${selected === day.id ? "active" : ""}`} aria-current={selected === day.id ? "true" : undefined} onClick={() => void pick(day.id)} title={dayTitle(day)}>
                 <span className="diary-day-title">
                   <span>{dayTitle(day)}</span>
@@ -261,7 +304,7 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
               </button>
             ))}
             {showNew && (
-              <button type="button" className={`diary-day is-new ${selected === NEW ? "active" : ""}`} aria-current={selected === NEW ? "true" : undefined} onClick={() => void pick(NEW)}>
+              <button type="button" className={`diary-day is-new ${selected === NEW && newCode === today ? "active" : ""}`} aria-current={selected === NEW && newCode === today ? "true" : undefined} onClick={() => void pick(NEW)}>
                 <span className="diary-day-title"><Plus size={13} aria-hidden="true" /><span>写今天 · {dayLabel(today)}</span></span>
               </button>
             )}
@@ -281,12 +324,25 @@ export function DiaryView({ template, revision, onHistory }: DiaryViewProps) {
               <header className="diary-page-head">
                 <h3 title={title}>{title}</h3>
                 <span className={`save-state ${saveState === "dirty" ? "saving" : saveState}`} role="status">{selected === NEW && saveState === "saved" ? "开始写就会保存" : stateLabel}</span>
+                <button type="button" className="secondary-button diary-backfill-button" onClick={() => setBackfillOpen((open) => !open)} title="补写过去的一天">
+                  <CalendarPlus size={14} aria-hidden="true" /> 补写某天
+                </button>
                 {selected !== NEW && (
                   <button type="button" className={deleteArmed ? "danger-button armed" : "secondary-button"} onClick={() => void removeDay()} onBlur={() => setDeleteArmed(false)} title="从这个月的 md 里删掉这一天，可以 ⌘Z 撤销">
                     <Trash2 size={14} aria-hidden="true" /> {deleteArmed ? "再次点击确认删除" : "删除这一天"}
                   </button>
                 )}
               </header>
+              {backfillOpen && (
+                <div className="diary-backfill">
+                  <span className="diary-backfill-label">补写哪一天</span>
+                  <input type="date" value={backfillDate} max={maxBackfill} autoFocus aria-label="要补写的日期" onChange={(event) => setBackfillDate(event.target.value)} />
+                  <div className="diary-backfill-actions">
+                    <button type="button" className="text-button" onClick={() => { setBackfillOpen(false); setBackfillDate(""); }}>取消</button>
+                    <button type="button" className="secondary-button" disabled={!isoToCode(backfillDate)} onClick={() => void startBackfill()}>打开</button>
+                  </div>
+                </div>
+              )}
               {problem && <div className="inline-error diary-message" role="alert">{problem}</div>}
               <div className="diary-editor-wrap">
                 <MarkdownEditor

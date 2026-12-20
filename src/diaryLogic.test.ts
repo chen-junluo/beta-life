@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AI_DIVIDER, appendToAiSection, appendToBody, appendToNotes, bodyProblem, codeDate, dayCode, dayLabel, dayPreview, dayTitle, headingDate, monthList, monthTitle, newDayBody, normalizeAiDivider } from "./diaryLogic";
+import { AI_DIVIDER, appendToAiSection, appendToBody, appendToNotes, bodyProblem, codeDate, dayCode, dayLabel, dayPreview, dayTitle, headingDate, isoToCode, monthList, monthTitle, newDayBody, normalizeAiDivider } from "./diaryLogic";
 
 describe("diary logic", () => {
   it("names days the way the diary writes them", () => {
@@ -11,6 +11,9 @@ describe("diary logic", () => {
     expect(monthList(["2610", "2607"], "2611")).toEqual(["2607", "2610", "2611"]);
     expect(headingDate("## 260904 周五")).toBe("260904");
     expect(headingDate("- 261111周三")).toBeNull();
+    expect(isoToCode("2026-12-17")).toBe("261217");
+    expect(isoToCode("2026-02-30")).toBeNull();
+    expect(isoToCode("26-12-17")).toBeNull();
   });
 
   it("fills the template body", () => {
