@@ -411,7 +411,8 @@ export default function App() {
   /**
    * 0:00 (or the first launch on a later day): Rust archives the day the checks belong to, the checks
    * are cleared (not an undo step), Beta Life writes the day's statistics under the diary's
-   * 【AI总结】 line, and habits with a low rate wait for bebe to offer suggestions.
+   * 【AI总结】 line (a day with no diary is not created), and habits with a low rate wait for bebe
+   * to offer suggestions.
    */
   const rolledDay = useRef<string | null>(null);
   const rollHabitDay = useCallback(async () => {
@@ -431,13 +432,13 @@ export default function App() {
         if (latestItems.some((item) => item.done)) applyBoard(withActiveItems(latest.board, latestItems.map((item) => (item.done ? { ...item, done: false } : item))));
         const from = shiftDate(rolled, -(RATE_DAYS - 1));
         const rates = habitRates(await invoke<HabitRecord[]>("load_habit_history", { from, to: rolled }), from, rolled);
-        const { pet, periods, diary } = latest.settings;
+        const { pet, periods } = latest.settings;
         const [year, month, date] = rolled.split("-").map(Number);
         const rolledDate = new Date(year, month - 1, date);
         const dayHabits = items.filter((item) => checksIn(item) && createdDay(item) <= rolled && habitOn(item, rolledDate, weekends));
         const text = habitStatsText(dayHabits, rates, pet.habitLowPercent, periods);
         const code = dayCode(rolledDate);
-        if (text && await appendDiarySummary(code, text, "- 习惯：", diary.template)) setDiaryRevision((revision) => revision + 1);
+        if (text && await appendDiarySummary(code, text, "- 习惯：")) setDiaryRevision((revision) => revision + 1);
         const low = pet.habitNudge === "off" ? [] : dayHabits.filter((item) => isLowRate(rates[item.id], pet.habitLowPercent));
         let offer: HabitSuggestOffer | null = null;
         if (low.length > 0) {

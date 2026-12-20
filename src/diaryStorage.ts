@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { AI_DIVIDER, appendToAiSection, newDayBody } from "./diaryLogic";
+import { AI_DIVIDER, appendToAiSection } from "./diaryLogic";
 import type { DiaryMonth, DiarySaveOutcome } from "./types";
 
 export const listDiaryMonths = () => invoke<string[]>("list_diary_months");
@@ -47,18 +47,20 @@ export async function restoreDiarySnapshot(snapshot: DiarySnapshot): Promise<voi
 }
 
 /**
- * Beta Life's own statistics under a day's 【AI总结】 line, written without a diff card (P6). A day
- * not written yet starts from the template. Skipped when that summary is already there (the other
- * Mac wrote it); `marker` is its first words, e.g. `- 习惯：`. Returns whether it wrote.
+ * Beta Life's own statistics under a day's 【AI总结】 line, written without a diff card (P6). Only a
+ * day the user wrote gets them: a day not in the file yet is left alone, so no diary day is created
+ * for a day Beta Life was not used. Skipped when that summary is already there (the other Mac wrote
+ * it); `marker` is its first words, e.g. `- 习惯：`. Returns whether it wrote.
  */
-export async function appendDiarySummary(code: string, text: string, marker: string, template: string): Promise<boolean> {
+export async function appendDiarySummary(code: string, text: string, marker: string): Promise<boolean> {
   const month = code.slice(0, 4);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const day = (await loadDiaryMonth(month)).days.find((item) => item.id === code) ?? null;
-    const below = day?.body.split(AI_DIVIDER).slice(1).join(AI_DIVIDER) ?? "";
+    if (!day) return false;
+    const below = day.body.split(AI_DIVIDER).slice(1).join(AI_DIVIDER);
     if (below.split("\n").some((line) => line.startsWith(marker))) return false;
-    const body = appendToAiSection(day ? day.body : newDayBody(template, code), text);
-    const outcome = await saveDiaryDay({ month, id: day ? code : null, date: code, base: day?.body ?? null, body });
+    const body = appendToAiSection(day.body, text);
+    const outcome = await saveDiaryDay({ month, id: code, date: code, base: day.body, body });
     if (outcome.status === "saved") return true;
   }
   throw new Error("日记这一天正在被改，习惯统计没有写入");
